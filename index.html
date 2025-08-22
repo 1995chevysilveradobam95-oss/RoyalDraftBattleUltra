@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Arena Battle Simulator — Final</title>
+<style>
+  :root{
+    --glass: rgba(0,0,0,0.6);
+    --accent: crimson;
+    --gold: #ffd54a;
+    --light: rgba(255,255,255,0.15);
+  }
+
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    font-family: "Trebuchet MS", system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    color:#f0f0f0;
+    background:#000;
+    overflow-x:hidden;
+  }
+
+  /* Arena background (REPLACE if you want your own scene) */
+  body::before{
+    content:"";
+    position:fixed; inset:0;
+    background:url("https://i.ibb.co/ykvczjJ/gladiator-arena.jpg") center/cover no-repeat; /* REPLACE HERE */
+    filter:brightness(.45) contrast(1.2) saturate(.9);
+    z-index:-3;
+  }
+
+  /* Subtle dust / ash particles */
+  canvas#fx{position:fixed; inset:0; z-index:-1; pointer-events:none}
+
+  /* Lightning flash overlay */
+  .flash{
+    position:fixed; inset:0; z-index:-2; pointer-events:none;
+    background:var(--light);
+    mix-blend-mode:overlay;
+    opacity:0; transition:opacity .25s ease-out;
+  }
+  .flash.active{opacity:1}
+
+  .wrap{
+    max-width:1100px; margin:auto; padding:20px;
+    display:grid; gap:16px;
+  }
+
+  h1{
+    margin:6px 0 2px;
+    text-align:center;
+    font-size:2.2rem;
+    letter-spacing:.5px;
+    text-shadow:0 0 18px #b30000;
+  }
+  .subtitle{
+    text-align:center; opacity:.85; margin-bottom:10px;
+  }
+
+  .grid{
+    display:grid; gap:16px;
+    grid-template-columns: 1fr;
+  }
+
+  @media(min-width: 1024px){
+    .grid{ grid-template-columns: 1.1fr .9fr; }
+  }
+
+  .panel{
+    background:var(--glass);
+    border:1px solid rgba(255,255,255,.08);
+    border-radius:14px;
+    padding:14px;
+    backdrop-filter: blur(4px);
+    box-shadow: 0 10px 30px rgba(0,0,0,.4);
+  }
+
+  /* Log */
+  #log{
+    max-height:460px; overflow:auto; padding-right:8px;
+  }
+  .entry{
+    margin:10px 0; padding:10px;
+    border-left:4px solid var(--accent);
+    background:rgba(0,0,0,.35);
+    border-radius:10px;
+    animation:fadeIn .7s ease forwards;
+  }
+  .entry .row{
+    display:flex; align-items:center; gap:10px;
+  }
+  .kill-portrait{
+    width:80px; height:80px; object-fit:cover; border-radius:50%;
+    border:2px solid #fff;
+    filter:grayscale(100%);
+  }
+  .desc{
+    line-height:1.25;
+  }
+  .desc b{color:#fff}
+
+  /* Blood splatter */
+  .blood{
+    position:absolute; width:130px; height:130px;
+    background:url("https://i.ibb.co/NLK4WfB/blood-splatter.png") center/contain no-repeat; /* REPLACE HERE */
+    opacity:0; transform:scale(.4) rotate(0deg);
+    pointer-events:none;
+    filter: drop-shadow(0 0 10px #300);
+    animation:splatter 1200ms ease-out forwards;
+  }
+  @keyframes splatter{
+    0%{opacity:0; transform:scale(.4) rotate(0deg)}
+    35%{opacity:1; transform:scale(1.15) rotate(18deg)}
+    100%{opacity:.92; transform:scale(1) rotate(10deg)}
+  }
+
+  /* Current Standings */
+  #standings{max-height:220px; overflow:auto}
+  .stand-item{
+    display:flex; align-items:center; gap:10px;
+    padding:6px 8px; border-radius:10px;
+    background:rgba(0,0,0,.35); margin:6px 0;
+  }
+  .stand-item img{
+    width:40px; height:40px; border-radius:50%; object-fit:cover; border:2px solid #fff;
+  }
+  .stand-item .place{opacity:.8; width:28px; text-align:right; margin-right:4px}
+  .dead .name{text-decoration: line-through 2px}
+  .dead img{filter:grayscale(100%) brightness(.7)}
+
+  /* Final Rankings */
+  #final{max-height:360px; overflow:auto}
+  .rank-item{
+    display:flex; align-items:center; gap:10px;
+    padding:8px 10px; border-radius:10px;
+    background:rgba(0,0,0,.35); margin:7px 0;
+  }
+  .rank-item img{
+    width:44px; height:44px; border-radius:50%; object-fit:cover; border:2px solid #ddd;
+  }
+  .rank-item .meta{display:flex; flex-direction:column}
+  .rank-item .meta .killnote{opacity:.85; font-size:.92rem}
+
+  .champion{
+    border:1px solid rgba(255,215,0,.6) !important;
+    box-shadow:0 0 16px rgba(255,215,0,.55);
+    background:linear-gradient(135deg, rgba(255,215,0,.08), rgba(0,0,0,.35));
+    color:var(--gold); font-weight:700;
+  }
+  .champion img{
+    width:70px; height:70px; border:3px solid var(--gold);
+    box-shadow:0 0 22px rgba(255,215,0,.7);
+  }
+  .crown{margin-left:6px; filter:drop-shadow(0 0 6px var(--gold))}
+
+  /* Little helpers */
+  .section-title{margin:0 0 8px; text-shadow:0 0 10px #a00000}
+  .row-between{display:flex; align-items:center; justify-content:space-between}
+  .muted{opacity:.75}
+
+  @keyframes fadeIn{
+    from{opacity:0; transform:translateY(6px)}
+    to{opacity:1; transform:translateY(0)}
+  }
+  /* Thin custom scrollbar */
+  #log, #standings, #final{
+    scrollbar-width:thin; scrollbar-color:#a00 transparent;
+  }
+</style>
+</head>
+<body>
+<canvas id="fx"></canvas>
+<div class="flash" id="flash"></div>
+
+<div class="wrap">
+  <h1>ARENA BATTLE SIMULATOR</h1>
+  <div class="subtitle muted">Mad-Max-meets-Hunger-Games. All random. All brutal.</div>
+
+  <div class="grid">
+    <!-- LEFT: Elimination Log -->
+    <section class="panel">
+      <div class="row-between">
+        <h2 class="section-title">Elimination Log</h2>
+        <div class="muted" id="aliveCount">10 alive</div>
+      </div>
+      <div id="log"></div>
+    </section>
+
+    <!-- RIGHT: Standings + Final Rankings -->
+    <section class="panel">
+      <h2 class="section-title">Current Standings</h2>
+      <div id="standings"></div>
+      <hr style="border-color:rgba(255,255,255,.08); margin:10px 0;">
+      <h2 class="section-title">Final Rankings</h2>
+      <div class="muted" id="finalHint">(appears when the battle ends)</div>
+      <div id="final"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+/* --------------------------
+   CONFIG: Characters & Art
+---------------------------*/
+const fighters = [
+  { name: "Kidd",     img:"https://i.ibb.co/6Y0YpT4/kidd.jpg" },   // REPLACE HERE (female)
+  { name: "Neal",     img:"https://i.ibb.co/3Bz3m4y/male1.jpg" },  // REPLACE HERE
+  { name: "Smith",    img:"https://i.ibb.co/6ynLpVJ/male2.jpg" },  // REPLACE HERE
+  { name: "Wright",   img:"https://i.ibb.co/3FN1v7n/male3.jpg" },  // REPLACE HERE
+  { name: "Meeks",    img:"https://i.ibb.co/Lt8ZkwT/male4.jpg" },  // REPLACE HERE
+  { name: "Shrew",    img:"https://i.ibb.co/tzKJk8j/male5.jpg" },  // REPLACE HERE
+  { name: "Shinn",    img:"https://i.ibb.co/RcXLfn7/male6.jpg" },  // REPLACE HERE
+  { name: "Daughtry", img:"https://i.ibb.co/zfd5GLS/male7.jpg" },  // REPLACE HERE
+  { name: "BB",       img:"https://i.ibb.co/f85gtYg/male8.jpg" },  // REPLACE HERE
+  { name: "LB",       img:"https://i.ibb.co/5RxBfHk/male9.jpg" }   // REPLACE HERE
+];
+
+/* Background blood splatter art (optional replace) */
+const BLOOD_IMG = "https://i.ibb.co/NLK4WfB/blood-splatter.png"; // REPLACE HERE if desired
+
+/* --------------------------
+   Randomized flavor pools
+---------------------------*/
+const weapons = [
+  "rusty axe", "spiked bat", "chainsaw", "broken spear",
+  "machete", "flaming sword", "barbed whip", "sledgehammer",
+  "crossbow bolt", "dual daggers", "jagged rebar", "shovel",
+  "hooked chain", "war pick", "sawblade"
+];
+
+const actions = [
+  "decapitates", "impales", "crushes the skull of", "disembowels",
+  "splits in half", "burns alive", "slits the throat of",
+  "shatters the ribs of", "pierces the heart of", "smashes the jaw of",
+  "guts", "hacks down", "skewers", "mauls"
+];
+
+const adverbs = [
+  "mercilessly", "in a spray of gore", "as the crowd roars",
+  "leaving a crimson arc", "with a savage howl", "in brutal fashion",
+  "without a second glance", "as lightning flares", "painting the sand red"
+];
+
+/* --------------------------
+   State
+---------------------------*/
+let alive   = fighters.map(f => ({...f}));
+let fallen  = [];     // elimination order (back to front)
+let rankings = [];    // final ranks (1..10) built by unshift
+let killNotes = new Map(); // victim -> descriptive text
+
+/* --------------------------
+   Helpers
+---------------------------*/
+const $ = sel => document.querySelector(sel);
+function rand(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+function chance(p){ return Math.random() < p; }
+
+/* Lightning + Blood */
+function flash(){
+  const f = $("#flash");
+  f.classList.add("active");
+  setTimeout(()=>f.classList.remove("active"), 220);
+}
+function blood(x,y){
+  const s = document.createElement("div");
+  s.className = "blood";
+  s.style.left = (x-65)+"px";
+  s.style.top  = (y-65)+"px";
+  s.style.backgroundImage = `url('${BLOOD_IMG}')`;
+  document.body.appendChild(s);
+  setTimeout(()=>s.remove(), 1400);
+}
+
+/* Kill log entry */
+function logKill(killer, victim, weapon, line){
+  const log = $("#log");
+  const wrap = document.createElement("div");
+  wrap.className = "entry";
+  wrap.innerHTML = `
+    <div class="row">
+      <img class="kill-portrait" src="${victim.img}" onerror="this.style.display='none'">
+      <div class="desc">
+        <b>${killer.name}</b> with a <b>${weapon}</b> ${line} <b>${victim.name}</b>.
+      </div>
+    </div>
+  `;
+  log.appendChild(wrap);
+  log.scrollTop = log.scrollHeight;
+
+  flash();
+  blood(Math.random()*window.innerWidth, Math.random()*window.innerHeight);
+}
+
+/* Current standings list (live) */
+function renderStandings(){
+  const box = $("#standings");
+  const items = [];
+  // Dead (in order of elimination: earliest last)
+  fallen.forEach((v,i)=>{
+    items.push(`
+      <div class="stand-item dead">
+        <span class="place">${i+1}.</span>
+        <img src="${v.img}" onerror="this.style.display='none'">
+        <div class="name">${v.name}</div>
+      </div>
+    `);
+  });
+  // Alive (no place yet)
+  alive.forEach(p=>{
+    items.push(`
+      <div class="stand-item">
+        <span class="place">–</span>
+        <img src="${p.img}" onerror="this.style.display='none'">
+        <div class="name">${p.name}</div>
+      </div>
+    `);
+  });
+  box.innerHTML = items.join("");
+  $("#aliveCount").textContent = `${alive.length} alive`;
+}
+
+/* Final rankings (after winner decided) */
+function renderFinal(){
+  const hint = $("#finalHint"); if(hint) hint.remove();
+  const box = $("#final");
+  const out = [];
+
+  // 2..10 (losers already in rankings with cause)
+  rankings.slice(1).forEach((p,i)=>{
+    const place = i+2; // because index 0 is champion
+    const note = killNotes.get(p.name) || "";
+    out.push(`
+      <div class="rank-item">
+        <div style="width:28px;text-align:right;margin-right:6px;opacity:.85">${place}.</div>
+        <img src="${p.img}" onerror="this.style.display='none'">
+        <div class="meta">
+          <div>${p.name}</div>
+          <div class="killnote">${note}</div>
+        </div>
+      </div>
+    `);
+  });
+
+  // Champion at the end with crown & glow
+  const champ = rankings[0];
+  out.unshift(`
+    <div class="rank-item champion">
+      <div style="width:28px;text-align:right;margin-right:6px;">1.</div>
+      <img src="${champ.img}" onerror="this.style.display='none'">
+      <div class="meta">
+        <div>${champ.name} <span class="crown">👑</span></div>
+        <div class="killnote">Last survivor of the arena.</div>
+      </div>
+    </div>
+  `);
+
+  box.innerHTML = out.join("");
+}
+
+/* Simulation loop */
+function step(){
+  if(alive.length <= 1){
+    // Battle over
+    const winner = alive[0];
+    rankings.unshift(winner);
+    renderStandings();
+    renderFinal();
+    return;
+  }
+
+  // Pick killer & victim
+  const killer = rand(alive);
+  let victim = rand(alive.filter(p=>p!==killer));
+
+  const weapon = rand(weapons);
+  const line = `${rand(actions)} ${victim.name} ${rand(adverbs)}`;
+
+  // Log the cinematic kill
+  logKill(killer, victim, weapon, line);
+
+  // Record kill note for Final Rankings (descriptive)
+  killNotes.set(victim.name, `Fell to ${killer.name}'s ${weapon} — ${line}.`);
+
+  // Update state
+  alive = alive.filter(p=>p!==victim);
+  fallen.push(victim);             // for live standings (dead list)
+  rankings.unshift(victim);        // build final ranking (reverse stack)
+
+  renderStandings();
+
+  // Random next tick (chaotic pacing)
+  const delay = 1200 + Math.random()*1800; // 1.2s–3.0s
+  setTimeout(step, delay);
+}
+
+/* Ambient effects: lightning flicker and dust canvas */
+(function fx(){
+  const c = document.getElementById('fx');
+  const ctx = c.getContext('2d');
+  let W,H,parts=[];
+  function resize(){ W= c.width = innerWidth; H= c.height = innerHeight; }
+  addEventListener('resize', resize); resize();
+
+  // build particles (embers/dust)
+  for(let i=0;i<120;i++){
+    parts.push({
+      x: Math.random()*W,
+      y: Math.random()*H,
+      r: Math.random()*1.8+0.4,
+      v: Math.random()*0.3+0.1,
+      o: Math.random()*0.35+0.05
+    });
+  }
+  function tick(){
+    ctx.clearRect(0,0,W,H);
+    ctx.fillStyle="#fff";
+    parts.forEach(p=>{
+      p.y += p.v;
+      if(p.y>H){ p.y=-6; p.x=Math.random()*W; }
+      ctx.globalAlpha=p.o;
+      ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill();
+    });
+    requestAnimationFrame(tick);
+  }
+  tick();
+
+  // random lightning flashes
+  setInterval(()=>{ if(Math.random()<0.28) flash(); }, 900);
+})();
+
+/* Kick it off */
+renderStandings();
+setTimeout(step, 800);
+</script>
+</body>
+</html>
